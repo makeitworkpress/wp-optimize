@@ -3,7 +3,7 @@
     "description": "This class stores some common optimizations which can help clean up your WordPress theme.",
     "license": "GPL",
     "require": {
-        "php": ">=5.3"
+        "php": ">=7.1"
     },
     "autoload": {
         "psr-4": {

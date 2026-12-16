@@ -22,7 +22,7 @@ class Optimize {
     /**
      * Holds styles that are deferred
      * @var array
-     * @access private
+     * @access public
      */
     public $styles = [];
             
@@ -95,7 +95,7 @@ class Optimize {
         // Rewrite our object context
         $object = $this;
         
-        // Dequeue our CSS and save our styles. Please note - this function removes conditional styles for older browsers
+        // Dequeue our CSS and save our styles. Conditional styles and styles without a source (such as inline styles) are not deferred.
         add_action( 'wp_enqueue_scripts', function() use( $object ) {
 
             // Bail out if we are uzing the customizer preview
@@ -104,29 +104,37 @@ class Optimize {
             }            
             
             global $wp_styles;
-            
-            // Save the queued styles
-            foreach( $wp_styles->queue as $style ) {    
-                $object->styles[]   = $wp_styles->registered[$style];  
-                $dependencies       = $wp_styles->registered[$style]->deps;
-                
-                if( ! $dependencies) {
-                    continue;
-                }
-                
-                    // Add dependencies, but only if they are not included yet
-                foreach( $dependencies as $dependency ) { 
-                    $object->styles[] = $wp_styles->registered[$dependency];
-                }  
 
+            if( ! $wp_styles instanceof \WP_Styles ) {
+                return;
             }
             
-            // Remove duplicate values because of the dependencies
+            // Save the queued styles, including all (nested) dependencies, which are placed before the styles depending on them
+            $handles = [];
+            foreach( $wp_styles->queue as $handle ) {
+                $object->collect_style_handles( $wp_styles, $handle, $handles );
+            }
+
+            foreach( $handles as $handle ) {
+                $style = $wp_styles->registered[$handle];
+
+                if( ! empty($style->extra['conditional']) || ! is_string($style->src) || ! $style->src ) {
+                    continue;
+                }
+
+                $object->styles[] = $style;
+            }
+            
+            // Remove duplicate values
             $object->styles = array_unique( $object->styles, SORT_REGULAR );
 
-            // Dequeue styles and their dependencies except for conditionals
+            // Dequeue styles and their dependencies and mark them as done, so they are not printed twice by styles that are not deferred
             foreach( $object->styles as $style ) {
                 wp_dequeue_style($style->handle);
+
+                if( ! in_array($style->handle, $wp_styles->done, true) ) {
+                    $wp_styles->done[] = $style->handle;
+                }
             }            
             
         }, 9999);        
@@ -135,26 +143,98 @@ class Optimize {
         add_action( 'wp_head', function() use( $object ) {
 
             // Bail out if we are uzing the customizer preview
-            if( is_customize_preview() ) {
+            if( is_customize_preview() || ! $object->styles ) {
                 return;
-            }            
-         
-            $output = '<script>function loadCSS(a,b,c,d){"use strict";var e=window.document.createElement("link"),f=b||window.document.getElementsByTagName("script")[0],g=window.document.styleSheets;return e.rel="stylesheet",e.href=a,e.media="only x",d&&(e.onload=d),f.parentNode.insertBefore(e,f),e.onloadcssdefined=function(b){for(var c,d=0;d<g.length;d++)g[d].href&&g[d].href.indexOf(a)>-1&&(c=!0);c?b():setTimeout(function(){e.onloadcssdefined(b)})},e.onloadcssdefined(function(){e.media=c||"all"}),e}';
-            foreach( $object->styles as $style ) { 
-                if( isset($style->extra['conditional'] ) ) 
-                    continue;
-                
-                // Load local assets
-                if( strpos($style->src, 'http') === false )    
-                    $style->src = site_url() . $style->src;
-                $output .= 'loadCSS("' . $style->src . '", "", "' . $style->args . '");';           
             }
-            $output .= '</script>';
+
+            global $wp_styles;
+         
+            $script     = 'function loadCSS(a,b,c,d){"use strict";var e=window.document.createElement("link"),f=b||window.document.getElementsByTagName("script")[0],g=window.document.styleSheets;return e.rel="stylesheet",e.href=a,e.media="only x",d&&(e.onload=d),f.parentNode.insertBefore(e,f),e.onloadcssdefined=function(b){for(var c,d=0;d<g.length;d++)g[d].href&&g[d].href.indexOf(a)>-1&&(c=!0);c?b():setTimeout(function(){e.onloadcssdefined(b)})},e.onloadcssdefined(function(){e.media=c||"all"}),e}';
+            $noscript   = '';
+
+            foreach( $object->styles as $style ) { 
+
+                $src    = $object->get_style_src( $style );
+                $media  = is_string($style->args) && $style->args ? $style->args : 'all';
+
+                if( ! $src ) {
+                    continue;
+                }
+
+                // Values are JSON encoded (with tags encoded) so they can not break out of the script
+                $script    .= 'loadCSS(' . wp_json_encode( esc_url_raw($src), JSON_HEX_TAG | JSON_UNESCAPED_SLASHES ) . ', "", ' . wp_json_encode( $media, JSON_HEX_TAG | JSON_UNESCAPED_SLASHES ) . ');';
+                $noscript  .= '<link rel="stylesheet" href="' . esc_url($src) . '" media="' . esc_attr($media) . '" />';
+            }
             
-            echo $output;
+            echo '<script>' . $script . '</script>';
+            echo '<noscript>' . $noscript . '</noscript>';
+
+            // Inline styles that are attached to deferred styles
+            if( $wp_styles instanceof \WP_Styles ) {
+                foreach( $object->styles as $style ) {
+                    $wp_styles->print_inline_style( $style->handle );
+                }
+            }
             
         }, 9999);
         
+    }
+
+    /**
+     * Collects a style handle and its (nested) dependencies, with dependencies first
+     *
+     * @param \WP_Styles    $wp_styles  The styles object
+     * @param string        $handle     The style handle
+     * @param array         $handles    The collected handles
+     * @param array         $trail      The handles that are being resolved, preventing circular dependencies
+     */
+    private function collect_style_handles( \WP_Styles $wp_styles, $handle, array &$handles, array $trail = [] ): void {
+
+        if( ! is_string($handle) || ! isset($wp_styles->registered[$handle]) || in_array($handle, $handles, true) || in_array($handle, $trail, true) ) {
+            return;
+        }
+
+        $trail[] = $handle;
+
+        foreach( (array) $wp_styles->registered[$handle]->deps as $dependency ) {
+            $this->collect_style_handles( $wp_styles, $dependency, $handles, $trail );
+        }
+
+        $handles[] = $handle;
+
+    }
+
+    /**
+     * Retrieves the full source url of a style, in the same manner as WordPress does
+     *
+     * @param   object $style The registered style
+     * @return  string The source
+     */
+    private function get_style_src( $style ): string {
+
+        global $wp_styles;
+
+        $src = $style->src;
+
+        // Local assets, but not protocol relative urls
+        if( ! preg_match('#^(https?:)?//#i', $src) ) {
+            $src = site_url() . $src;
+        }
+
+        // Add the version, which is required for cache busting
+        if( $style->ver !== null ) {
+            $default = $wp_styles instanceof \WP_Styles ? $wp_styles->default_version : false;
+            $version = $style->ver ? $style->ver : $default;
+
+            if( $version ) {
+                $src = add_query_arg( 'ver', $version, $src );
+            }
+        }
+
+        $src = apply_filters( 'style_loader_src', $src, $style->handle );
+
+        return is_string($src) ? $src : '';
+
     }    
     
     /**
@@ -168,7 +248,22 @@ class Optimize {
         }
 
         add_filter( 'script_loader_tag', function( $tag ) {
-            return str_replace( ' src', ' defer="defer" src', $tag );    
+
+            if( ! is_string($tag) ) {
+                return $tag;
+            }
+
+            // Only adds the defer attribute to external scripts that are not deferred or async yet
+            return preg_replace_callback( '/<script\b[^>]*>/i', function( $matches ) {
+                $opening = $matches[0];
+
+                if( ! preg_match('/\ssrc\s*=/i', $opening) || preg_match('/\s(defer|async)(\s|=|>|\/)/i', $opening) ) {
+                    return $opening;
+                }
+
+                return preg_replace( '/\ssrc\s*=/i', ' defer="defer"$0', $opening, 1 );
+            }, $tag );
+
         }, 10, 1 );    
     } 
     
@@ -219,7 +314,9 @@ class Optimize {
         // Removes comment menu from admin bar
         add_action( 'wp_before_admin_bar_render', function() {
             global $wp_admin_bar;
-            $wp_admin_bar->remove_menu('comments');              
+            if( is_object($wp_admin_bar) && method_exists($wp_admin_bar, 'remove_menu') ) {
+                $wp_admin_bar->remove_menu('comments');
+            }
         } );              
         
     }
@@ -322,7 +419,7 @@ class Optimize {
      * Removes the actual feed links
      */
     public function disable_feeds_hook(): void {
-        wp_die( '<p>' . __('Feed disabled by WP Optimize.') . '</p>' );
+        wp_die( '<p>' . esc_html__('Feed disabled by WP Optimize.') . '</p>' );
     }
     
     /**
@@ -349,9 +446,9 @@ class Optimize {
      */    
     private function disable_jquery_migrate(): void {
 
-        add_filter( 'wp_default_scripts', function( $scripts ) {
-            if( ! empty($scripts->registered['jquery']) ) {
-                $scripts->registered['jquery']->deps = array_diff( $scripts->registered['jquery']->deps, array( 'jquery-migrate' ) );
+        add_action( 'wp_default_scripts', function( $scripts ) {
+            if( ! empty($scripts->registered['jquery']) && is_array($scripts->registered['jquery']->deps) ) {
+                $scripts->registered['jquery']->deps = array_values( array_diff( $scripts->registered['jquery']->deps, array( 'jquery-migrate' ) ) );
             }
         } );
 
@@ -394,12 +491,12 @@ class Optimize {
      * Removes version numbers from scripts and styles. 
      * The absence of version numbers increases the likelyhood of scripts and styles being cached.
      *
-     * @param string @target_url The url of the script
-     * @return string @target_url The modified target url
+     * @param string $target_url The url of the script
+     * @return string $target_url The modified target url. Values that are not a string are returned as is.
      */
-    public function disable_version_numbers_hook( string $target_url = '' ): string {
+    public function disable_version_numbers_hook( $target_url = '' ) {
         
-        if( strpos( $target_url, 'ver=' ) ) {
+        if( is_string($target_url) && strpos( $target_url, 'ver=' ) !== false ) {
             $target_url = remove_query_arg( 'ver', $target_url );
         }
         
@@ -461,12 +558,16 @@ class Optimize {
     }    
 
     /**
-     * Puts jquery inside the footer
+     * Puts jquery inside the footer, keeping the registered jQuery version and its dependencies.
+     * Scripts in the header that depend on jQuery will still load jQuery in the header.
      */
     private function jquery_to_footer(): void {
         add_action( 'wp_enqueue_scripts', function() {
-            wp_deregister_script( 'jquery' );
-            wp_register_script( 'jquery', includes_url( '/js/jquery/jquery.js' ), false, NULL, true );
+            foreach( ['jquery', 'jquery-core', 'jquery-migrate'] as $handle ) {
+                if( wp_script_is($handle, 'registered') ) {
+                    wp_script_add_data( $handle, 'group', 1 );
+                }
+            }
             wp_enqueue_script( 'jquery' );           
         } );    
     }
@@ -492,8 +593,9 @@ class Optimize {
     private function limit_revisions(): void {
 
         if( defined('WP_POST_REVISIONS') && (WP_POST_REVISIONS != false) ) {
-            add_filter( 'wp_revisions_to_keep', function( $num, $post) {
-                return 5;
+            add_filter( 'wp_revisions_to_keep', function( $num, $post ) {
+                $num = (int) $num;
+                return $num < 0 || $num > 5 ? 5 : $num; // Never increases a lower limit
             }, 10, 2 );
         } 
 
@@ -503,9 +605,12 @@ class Optimize {
      * Removes the styling added to the header for recent comments
      */
     private function remove_comments_style(): void {    
+        add_filter( 'show_recent_comments_widget_style', '__return_false' );
         add_action( 'widgets_init', function() {
             global $wp_widget_factory;
-            remove_action( 'wp_head', [$wp_widget_factory->widgets['WP_Widget_Recent_Comments'], 'recent_comments_style'] );
+            if( isset($wp_widget_factory->widgets['WP_Widget_Recent_Comments']) ) {
+                remove_action( 'wp_head', [$wp_widget_factory->widgets['WP_Widget_Recent_Comments'], 'recent_comments_style'] );
+            }
         });  
     }  
 

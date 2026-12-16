@@ -13,8 +13,8 @@ Currently, the class defaults to the following optimisations:
 
     $optimisations = [
         'block_external_HTTP'       => false, // Block requests to external http. Thus, blocks all request that are done by plugins to external addresses.
-        'defer_CSS'                 => false, // Adds defer="defer" to all enqueued JavaScript files.
-        'defer_JS'                  => true,  // Defers all registered scripts using the loadCSS function from the Filament Group.  
+        'defer_CSS'                 => false, // Defers all enqueued styles (and their dependencies) using the loadCSS function from the Filament Group, with a noscript fallback.
+        'defer_JS'                  => true,  // Adds defer="defer" to all external scripts that are not deferred or async yet.  
         'disable_comments'          => false, // Disables the comments functionality and removes it from the admin menu.
         'disable_block_styling'    => false, // Removes default Gutenberg block styling
         'disable_embed'             => false, // Removes the script files that are enqueued by the WordPress media embed system.
@@ -31,9 +31,9 @@ Currently, the class defaults to the following optimisations:
         'disable_WLW_manifest'      => true,  // Removes the WLW Manifest links in the head section of the site.
         'disable_WP_version'        => true,  // Removes the WP version from the head section of the site.           
         'disable_XMLRPC'            => true,  // Disables the xmlrpc functionality.
-        'jquery_to_footer'          => true,  // Moves the default jQuery script to the footer.
+        'jquery_to_footer'          => true,  // Moves the registered jQuery script to the footer, keeping its version. Scripts in the header depending on jQuery keep it in the header.
         'limit_comments_JS'         => true,  // Limits the JS for comments only to singular entities
-        'limit_revisions'           => true,  // Limits the number of revisions to 5
+        'limit_revisions'           => true,  // Limits the number of revisions to 5 (lower limits are kept)
         'remove_comments_style'     => true,  // Removes the .recentcomments a{display:inline !important;padding:0 !important;margin:0 !important;} styling
         'slow_heartbeat'            => true   // Slows the heartbeat down to one per minute
     ];
