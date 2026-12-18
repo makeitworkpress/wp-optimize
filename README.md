@@ -14,7 +14,7 @@ Currently, the class defaults to the following optimisations:
     $optimisations = [
         'block_external_HTTP'       => false, // Block requests to external http. Thus, blocks all request that are done by plugins to external addresses.
         'defer_CSS'                 => false, // Defers all enqueued styles (and their dependencies) using the loadCSS function from the Filament Group, with a noscript fallback.
-        'defer_JS'                  => true,  // Adds defer="defer" to all external scripts that are not deferred or async yet.  
+        'defer_JS'                  => true,  // Defers all external scripts that are not deferred or async yet, using the WordPress loading strategy (WordPress 6.3+). Scripts with inline scripts after them, or dependents that can't be deferred, stay blocking.  
         'disable_comments'          => false, // Disables the comments functionality and removes it from the admin menu.
         'disable_block_styling'    => false, // Removes default Gutenberg block styling
         'disable_embed'             => false, // Removes the script files that are enqueued by the WordPress media embed system.

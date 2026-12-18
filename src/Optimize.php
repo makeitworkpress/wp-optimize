@@ -238,7 +238,10 @@ class Optimize {
     }    
     
     /**
-     * Defers all JS
+     * Defers all JS, using the defer loading strategy of WordPress (6.3+).
+     * WordPress only defers scripts when it is safe: scripts with inline scripts that run after them,
+     * or with dependents that can't be deferred, are kept blocking. This prevents errors from inline scripts
+     * that run before the scripts they depend on, such as the translations on the login page.
      */
     private function defer_JS(): void {
 
@@ -247,24 +250,27 @@ class Optimize {
             return;
         }
 
-        add_filter( 'script_loader_tag', function( $tag ) {
+        $defer = function() {
+            $wp_scripts = wp_scripts();
 
-            if( ! is_string($tag) ) {
-                return $tag;
+            // Loading strategies are supported since WordPress 6.3
+            if( ! method_exists($wp_scripts, 'get_inline_script_data') ) {
+                return;
             }
 
-            // Only adds the defer attribute to external scripts that are not deferred or async yet
-            return preg_replace_callback( '/<script\b[^>]*>/i', function( $matches ) {
-                $opening = $matches[0];
-
-                if( ! preg_match('/\ssrc\s*=/i', $opening) || preg_match('/\s(defer|async)(\s|=|>|\/)/i', $opening) ) {
-                    return $opening;
+            foreach( $wp_scripts->registered as $handle => $script ) {
+                // Only external scripts without a strategy (defer or async) yet
+                if( empty($script->src) || $wp_scripts->get_data($handle, 'strategy') ) {
+                    continue;
                 }
 
-                return preg_replace( '/\ssrc\s*=/i', ' defer="defer"$0', $opening, 1 );
-            }, $tag );
+                $wp_scripts->add_data( $handle, 'strategy', 'defer' );
+            }
+        };
 
-        }, 10, 1 );    
+        // Just before the scripts in the head and footer are printed, so scripts that are registered later are included as well
+        add_action( 'wp_print_scripts', $defer, PHP_INT_MAX );
+        add_action( 'wp_print_footer_scripts', $defer, 1 );
     } 
     
     /**
