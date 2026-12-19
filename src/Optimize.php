@@ -60,7 +60,8 @@ class Optimize {
             'slow_heartbeat'            => true
         ];
         
-        $this->optimize = wp_parse_args($optimizations, $defaults);
+        // Only known optimizations are kept, so a configuration key can never call another (private) method
+        $this->optimize = array_intersect_key( wp_parse_args($optimizations, $defaults), $defaults );
         $this->optimize();
 
     }
@@ -70,7 +71,7 @@ class Optimize {
      */
     private function optimize(): void {
         foreach($this->optimize as $key => $value) {
-            if( $value === true && method_exists($this, $key) ) {
+            if( $value === true && is_callable([$this, $key]) ) {
                 $this->$key();
             }  
         } 
@@ -82,7 +83,7 @@ class Optimize {
     private function block_external_HTTP(): void {
         if( ! is_admin() ) {
             add_filter( 'pre_http_request', function() {
-                return new WP_Error('http_request_failed', __('Request blocked by WP Optimize.'));    
+                return new WP_Error('http_request_failed', __('Request blocked by WP Optimize.', 'wp-optimize'));    
             }, 100 );
         }
     }
@@ -359,8 +360,9 @@ class Optimize {
     }     
     
     /**
-     * Disables the access to Rest API
-     * Breaks a lot, so not really recommended to use.
+     * Disables the access to Rest API for visitors who are not logged in.
+     * Logged-in users keep access, because the block editor and many admin screens depend on it.
+     * Breaks a lot (such as plugins that use the REST API on the front-end), so not really recommended to use.
      */
     private function disable_rest_api(): void {
         
@@ -375,11 +377,16 @@ class Optimize {
         remove_action( 'template_redirect', 'rest_output_link_header', 11, 0 );
 
 
-        // Disable the API completely
-        add_filter('json_enabled', '__return_false');
-        add_filter('json_jsonp_enabled', '__return_false');
-        add_filter('rest_enabled', '__return_false');
-        add_filter('rest_jsonp_enabled', '__return_false');      
+        // Disable JSONP
+        add_filter('rest_jsonp_enabled', '__return_false');
+
+        // Deny requests from visitors who are not logged in. The rest_enabled filter is deprecated since WordPress 4.7
+        add_filter( 'rest_authentication_errors', function( $result ) {
+            if( ! empty($result) || is_user_logged_in() ) {
+                return $result;
+            }
+            return new \WP_Error( 'rest_disabled', __('The REST API is disabled by WP Optimize.', 'wp-optimize'), ['status' => rest_authorization_required_code()] );
+        }, 99 );
         
     }     
          
@@ -391,6 +398,12 @@ class Optimize {
         remove_action( 'admin_print_scripts', 'print_emoji_detection_script' );
         remove_action( 'admin_print_styles', 'print_emoji_styles' );
         remove_action( 'wp_print_styles', 'print_emoji_styles' );
+        remove_action( 'embed_head', 'print_emoji_detection_script' );
+
+        // WordPress 6.4+ enqueues the emoji styles instead of printing them
+        remove_action( 'wp_enqueue_scripts', 'wp_enqueue_emoji_styles' );
+        remove_action( 'admin_enqueue_scripts', 'wp_enqueue_emoji_styles' );
+        remove_action( 'enqueue_embed_scripts', 'wp_enqueue_emoji_styles' );
         remove_filter( 'the_content_feed', 'wp_staticize_emoji' );
         remove_filter( 'comment_text_rss', 'wp_staticize_emoji' );
         remove_filter( 'wp_mail', 'wp_staticize_emoji_for_email' );
@@ -425,16 +438,18 @@ class Optimize {
      * Removes the actual feed links
      */
     public function disable_feeds_hook(): void {
-        wp_die( '<p>' . esc_html__('Feed disabled by WP Optimize.') . '</p>' );
+        wp_die( '<p>' . esc_html__('Feed disabled by WP Optimize.', 'wp-optimize') . '</p>' );
     }
     
     /**
      * Removes the WP Heartbeat Api. Caution: this disables the autosave functionality 
      */
     private function disable_heartbeat(): void {
-        add_action('admin_enqueue_scripts', function() {
+        $deregister = function() {
             wp_deregister_script('heartbeat');    
-        });
+        };
+        add_action('admin_enqueue_scripts', $deregister);
+        add_action('wp_enqueue_scripts', $deregister);
     }
     
     /**
