@@ -28,10 +28,10 @@ Currently, the class defaults to the following optimisations:
         'disable_embed'             => false, // Removes the script files that are enqueued by the WordPress media embed system.
         'disable_emoji'             => true,  // Removes the scripts that are enqueued for displaying emojis.
         'disable_feeds'             => false, // Removes the feed links from the head section and disables all feeds.
-        'disable_heartbeat'         => false, // Unregisters the heartbeat script in the admin, which is usually responsible for autosaves.
+        'disable_heartbeat'         => false, // Unregisters the heartbeat script in the admin and on the front end, which is usually responsible for autosaves.
         'disable_jquery'            => false, // Removes the default jQuery script.
         'disable_jquery_migrate'    => true,  // Removes the jQuery Migrate script.
-        'disable_rest_api'          => false, // Removes the REST API links and header and filters rest_enabled to false. See the notes below.
+        'disable_rest_api'          => false, // Removes the REST API links and header and denies REST API requests from visitors who are not logged in. See the notes below.
         'disable_RSD'               => true,  // Removes the RSD link in the head section of the site.
         'disable_shortlinks'        => true,  // Removes the shortlinks in the head section of the site. 
         'disable_theme_editor'      => false, // Disables the file editor for themes and plugins                    
@@ -66,6 +66,8 @@ $optimize = new MakeitWorkPress\WP_Optimize\Optimize( [
 ```
 
 ### Notes on the optimisations
+Only the keys listed above are used. Unknown keys are ignored.
+
 * ``block_external_HTTP``: returns an error for every request through the WordPress HTTP API (``pre_http_request``) when not in the admin, so requests to your own site are blocked as well.
 * ``defer_CSS``: dequeues all styles that are enqueued on ``wp_enqueue_scripts`` (up to priority 9999) and loads them in ``wp_head`` with loadCSS. Dependencies are loaded before the styles depending on them,
 the ``style_loader_src`` filter is applied to their urls and attached inline styles are printed as well. Conditional styles and styles without a source are not deferred. Not applied in the customizer preview.
@@ -75,12 +77,12 @@ WordPress then only defers scripts when it is safe to do so. Not applied in the 
 * ``disable_comments``: closes comments and pings, removes comment and trackback support from all post types, and removes the comments menu from the admin menu and admin bar.
 When loaded in the admin, it also sets the ``default_comment_status`` option to ``closed``. This option is stored in the database, so it stays closed if you disable this optimisation later.
 * ``disable_embed``: deregisters the ``wp-embed`` script on the front end and removes the oEmbed discovery links, the oEmbed host JavaScript, the oEmbed REST route and the oEmbed result filter, and turns off oEmbed auto discovery.
-* ``disable_emoji``: removes the emoji detection script (front end and admin), the ``print_emoji_styles`` actions, the emoji conversion in feeds and emails, and the ``wpemoji`` TinyMCE plugin.
+* ``disable_emoji``: removes the emoji detection script (front end and admin), the emoji styles (``print_emoji_styles`` and, since WordPress 6.4, ``wp_enqueue_emoji_styles``), the emoji scripts and styles in embeds, the emoji conversion in feeds and emails, and the ``wpemoji`` TinyMCE plugin.
 * ``disable_feeds``: removes the feed links and stops each feed request with the message "Feed disabled by WP Optimize.".
 * ``disable_jquery``: deregisters ``jquery`` and ``jquery-core`` on the front end. Scripts depending on jQuery can break.
 * ``disable_jquery_migrate``: removes ``jquery-migrate`` from the dependencies of ``jquery``, on the front end and in the admin.
-* ``disable_rest_api``: removes the REST API and oEmbed discovery links and the REST link header, and returns ``false`` for the ``json_enabled``, ``json_jsonp_enabled``,
-``rest_enabled`` and ``rest_jsonp_enabled`` filters. Since WordPress 4.7, the ``rest_enabled`` filter no longer disables the REST API itself. As this may break a lot, using it is not recommended.
+* ``disable_rest_api``: removes the REST API and oEmbed discovery links and the REST link header, disables JSONP, and returns a 401 error (through the ``rest_authentication_errors`` filter) for every REST API request
+from a visitor who is not logged in. Logged-in users keep access, because the block editor and many admin screens need it. As this may break plugins that use the REST API on the front end, using it is not recommended.
 * ``disable_theme_editor``: defines ``DISALLOW_FILE_EDIT`` as ``true`` if it is not defined yet, which disables the theme and plugin file editors.
 * ``disable_version_numbers``: removes the ``ver`` query argument from the urls of scripts and styles, through the ``script_loader_src`` and ``style_loader_src`` filters (priority 9999).
 * ``disable_XMLRPC``: returns ``false`` for the ``xmlrpc_enabled`` filter and the ``enable_xmlrpc`` option, and removes the ``X-Pingback`` header and the pingback methods.
